@@ -8,7 +8,7 @@ type Props = {
   onCheckDomains: () => void;
 
   isFavorite: boolean;
-  onToggleFavorite: (name: string) => void;
+  onToggleFavorite: () => void;
 };
 
 
@@ -50,7 +50,7 @@ export function SuggestionCard({
         <button
         type="button"
         className="rounded-xl border border-gray-300 px-3 py-1.5 text-xs font-medium hover:border-black"
-        onClick={() => onToggleFavorite(idea.name)}
+        onClick={onToggleFavorite}
         >
         {isFavorite ? "Saved ✅" : "Save"}
         </button>

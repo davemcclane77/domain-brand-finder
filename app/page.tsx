@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SuggestionCard } from "../components/SuggestionCard";
 import { VIBES, type DomainResults, type NameIdea, type Vibe } from "../lib/domainBrand/types";
 import { checkDomains, generateIdeas } from "../lib/domainBrand/client";
 
 
 
-const FAVORITES_KEY = "dbf:favorites:v1";
+const FAVORITES_KEY_V2 = "dbf:favorites:v2"; // NameIdea[]
+const FAVORITES_KEY_V1 = "dbf:favorites:v1"; // string[]
 
 
 
@@ -73,27 +74,73 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [domainResults, setDomainResults] = useState<DomainResults>({});
   const [checkingDomains, setCheckingDomains] = useState(false);
-  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  const [favorites, setFavorites] = useState<Map<string, NameIdea>>(new Map());
   const [showSavedOnly, setShowSavedOnly] = useState(false);
+  const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(FAVORITES_KEY);
-      if (!raw) return;
 
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        setFavorites(new Set(parsed.filter((x) => typeof x === "string")));
-      }
-    } catch {
-      // Ignore malformed storage
-    }
-  }, []);
-
-  useEffect(() => {
+useEffect(() => {
   try {
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(favorites)));
+    // 1) Try v2 first (new format: NameIdea[])
+    const rawV2 = localStorage.getItem(FAVORITES_KEY_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as unknown;
+
+      if (Array.isArray(parsed)) {
+        const safeIdeas: NameIdea[] = parsed
+          .filter((x): x is NameIdea => {
+            if (!x || typeof x !== "object") return false;
+            const obj = x as Record<string, unknown>;
+            return (
+              typeof obj.name === "string" &&
+              typeof obj.score === "number" &&
+              Array.isArray(obj.tags) &&
+              obj.tags.every((t) => typeof t === "string")
+            );
+          });
+
+        setFavorites(new Map(safeIdeas.map((idea) => [idea.name, idea])));
+        return; // ✅ done
+      }
+    }
+
+    // 2) Fallback: migrate v1 -> v2 (old format: string[])
+    const rawV1 = localStorage.getItem(FAVORITES_KEY_V1);
+    if (!rawV1) return;
+
+    const parsedV1 = JSON.parse(rawV1) as unknown;
+    if (!Array.isArray(parsedV1)) return;
+
+    const names = parsedV1.filter((x) => typeof x === "string") as string[];
+
+    // Create minimal NameIdea objects (since v1 didn’t store score/tags)
+    const migratedIdeas: NameIdea[] = names.map((name) => ({
+      name,
+      score: 50,
+      tags: ["saved"],
+    }));
+
+    // Save v2 + load into state
+    localStorage.setItem(FAVORITES_KEY_V2, JSON.stringify(migratedIdeas));
+    setFavorites(new Map(migratedIdeas.map((idea) => [idea.name, idea])));
+
+    // Optional cleanup: remove v1 after successful migration
+    localStorage.removeItem(FAVORITES_KEY_V1);
+  } catch {
+    // Ignore malformed storage
+  }
+}, []);
+
+
+useEffect(() => {
+  try {
+    localStorage.setItem(
+      FAVORITES_KEY_V2,
+      JSON.stringify(Array.from(favorites.values()))
+    );
   } catch {
     // Ignore write errors (private mode/quota/etc.)
   }
@@ -101,15 +148,17 @@ export default function HomePage() {
 
 
 
+
   const canGenerate = niche.trim().length > 0;
 
-  const visibleSortedIdeas = useMemo(() => {
-    const base = showSavedOnly
-      ? ideas.filter((idea) => favorites.has(idea.name))
-      : ideas;
+const visibleSortedIdeas = useMemo(() => {
+  const base: NameIdea[] = showSavedOnly
+    ? Array.from(favorites.values())   // ✅ saved items persist across refresh
+    : ideas;
 
-    return [...base].sort((a, b) => b.score - a.score);
-  }, [ideas, favorites, showSavedOnly]);
+  return [...base].sort((a, b) => b.score - a.score);
+}, [ideas, favorites, showSavedOnly]);
+
 
 
 
@@ -156,14 +205,14 @@ async function onCheckDomains() {
   }
 }
 
-function onToggleFavorite(name: string) {
+function onToggleFavorite(idea: NameIdea) {
   setFavorites((prev) => {
-    const next = new Set(prev);
+    const next = new Map(prev);
 
-    if (next.has(name)) {
-      next.delete(name);
+    if (next.has(idea.name)) {
+      next.delete(idea.name);
     } else {
-      next.add(name);
+      next.set(idea.name, idea);
     }
 
     return next;
@@ -171,10 +220,161 @@ function onToggleFavorite(name: string) {
 }
 
 
+// Helpers for exporting favorites
+function getFavoritesArray(): NameIdea[] {
+  return Array.from(favorites.values());
+}
+
+function downloadTextFile(filename: string, content: string, mime = "text/plain") {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+
+async function onCopyFavoritesJson() {
+  const data = getFavoritesArray();
+  const json = JSON.stringify(data, null, 2);
+
+  try {
+    await navigator.clipboard.writeText(json);
+    alert("Copied favorites JSON to clipboard.");
+  } catch {
+    // Fallback if clipboard is blocked
+    downloadTextFile("favorites.json", json, "application/json");
+    alert("Clipboard blocked — downloaded favorites.json instead.");
+  }
+}
+
+function onDownloadFavoritesJson() {
+  const data = getFavoritesArray();
+  const json = JSON.stringify(data, null, 2);
+  downloadTextFile("favorites.json", json, "application/json");
+}
+
+function csvEscape(value: string) {
+  // Wrap in quotes and escape existing quotes
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function onDownloadFavoritesCsv() {
+  const data = getFavoritesArray();
+
+  const header = ["name", "score", "tags"].join(",");
+  const rows = data.map((idea) => {
+    const name = csvEscape(idea.name);
+    const score = String(idea.score);
+    const tags = csvEscape(idea.tags.join("|")); // pipe-delimited tags in one cell
+    return [name, score, tags].join(",");
+  });
+
+  const csv = [header, ...rows].join("\n");
+  downloadTextFile("favorites.csv", csv, "text/csv");
+}
+
+
+
 function onSave(name: string) {
   alert(`Favorites coming next (LocalStorage). You clicked: ${name}`);
 }
 
+// Helpers for importing favorites
+function isNameIdea(x: unknown): x is NameIdea {
+  if (!x || typeof x !== "object") return false;
+  const obj = x as Record<string, unknown>;
+  return (
+    typeof obj.name === "string" &&
+    obj.name.trim().length > 0 &&
+    typeof obj.score === "number" &&
+    Number.isFinite(obj.score) &&
+    Array.isArray(obj.tags) &&
+    obj.tags.every((t) => typeof t === "string")
+  );
+}
+
+function normalizeIdea(idea: NameIdea): NameIdea {
+  const name = idea.name.trim().slice(0, 80);
+  const score = idea.score;
+
+  const tags = idea.tags
+    .slice(0, 20)
+    .map((t) => String(t).trim().slice(0, 40))
+    .filter(Boolean);
+
+  return { name, score, tags };
+}
+
+
+async function onImportFavoritesFile(file: File, mode: "merge" | "replace") {
+  const text = await file.text();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    alert("Import failed: file is not valid JSON.");
+    return;
+  }
+
+  if (!Array.isArray(parsed)) {
+    alert("Import failed: expected a JSON array of favorites.");
+    return;
+  }
+
+  const ideas = parsed.filter(isNameIdea).map(normalizeIdea);
+  const MAX_IMPORT = 2000;
+  const limited = ideas.slice(0, MAX_IMPORT);
+
+
+  if (limited.length === 0) {
+    alert("Import failed: no valid favorites found in the file.");
+    return;
+  }
+
+  setFavorites((prev) => {
+    const next = mode === "replace" ? new Map<string, NameIdea>() : new Map(prev);
+
+    for (const idea of limited) {
+      next.set(idea.name, idea); // merge by name
+    }
+
+    return next;
+  });
+
+  alert(
+    `Imported ${limited.length} favorite${limited.length === 1 ? "" : "s"} (${mode}).`
+  );
+}
+
+function onPickImportFile() {
+  importFileRef.current?.click();
+}
+
+async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+  const file = e.target.files?.[0];
+  // Reset value so picking the same file again triggers onChange
+  e.target.value = "";
+
+  if (!file) return;
+
+  try {
+    await onImportFavoritesFile(file, importMode);
+  } catch {
+    alert("Import failed: unable to read file.");
+  }
+    if (file.size > 1_000_000) {
+    alert("Import failed: file too large (max 1MB).");
+    return;
+  }
+
+}
 
 
   return (
@@ -250,14 +450,87 @@ function onSave(name: string) {
           <div>
             <h2 className="text-lg font-semibold">Suggestions</h2>
 
-            <label className="mt-1 flex items-center gap-2 text-xs text-gray-600">
+          <div className="mt-2 inline-flex rounded-xl border border-gray-200 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowSavedOnly(false)}
+              className={
+                "rounded-lg px-3 py-1 " +
+                (!showSavedOnly ? "bg-black text-white" : "text-gray-700")
+              }
+            >
+              All
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSavedOnly(true)}
+              className={
+                "rounded-lg px-3 py-1 " +
+                (showSavedOnly ? "bg-black text-white" : "text-gray-700")
+              }
+            >
+              Saved ({favorites.size})
+            </button>
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onCopyFavoritesJson}
+              disabled={favorites.size === 0}
+              className="rounded-lg border border-gray-300 px-3 py-1 text-xs disabled:opacity-40"
+            >
+              Copy JSON
+            </button>
+
+            <button
+              type="button"
+              onClick={onDownloadFavoritesJson}
+              disabled={favorites.size === 0}
+              className="rounded-lg border border-gray-300 px-3 py-1 text-xs disabled:opacity-40"
+            >
+              Download JSON
+            </button>
+
+            <button
+              type="button"
+              onClick={onDownloadFavoritesCsv}
+              disabled={favorites.size === 0}
+              className="rounded-lg border border-gray-300 px-3 py-1 text-xs disabled:opacity-40"
+            >
+              Download CSV
+            </button>
+          </div>
+             
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <select
+                value={importMode}
+                onChange={(e) => setImportMode(e.target.value as "merge" | "replace")}
+                className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs"
+                aria-label="Import mode"
+              >
+                <option value="merge">Import: Merge</option>
+                <option value="replace">Import: Replace</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={onPickImportFile}
+                className="rounded-lg border border-gray-300 px-3 py-1 text-xs"
+              >
+                Import JSON
+              </button>
+
               <input
-                type="checkbox"
-                checked={showSavedOnly}
-                onChange={(e) => setShowSavedOnly(e.target.checked)}
+                ref={importFileRef}
+                type="file"
+                accept="application/json"
+                onChange={onImportInputChange}
+                className="hidden"
               />
-              Show saved only
-            </label>
+            </div>
+
           </div>
 
           <span className="text-xs text-gray-600">
@@ -282,7 +555,7 @@ function onSave(name: string) {
                   hasIdeas={ideas.length > 0}
                   onCheckDomains={onCheckDomains}
                   isFavorite={favorites.has(idea.name)}
-                  onToggleFavorite={onToggleFavorite}
+                  onToggleFavorite={() => onToggleFavorite(idea)}
                 />
               ))}
             </ul>
