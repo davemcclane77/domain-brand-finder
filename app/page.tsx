@@ -6,6 +6,7 @@ import { VIBES, type DomainResults, type NameIdea, type Vibe } from "../lib/doma
 import { checkDomains, generateIdeas } from "../lib/domainBrand/client";
 
 
+
 const FAVORITES_KEY = "dbf:favorites:v1";
 
 
@@ -73,6 +74,7 @@ export default function HomePage() {
   const [domainResults, setDomainResults] = useState<DomainResults>({});
   const [checkingDomains, setCheckingDomains] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  const [showSavedOnly, setShowSavedOnly] = useState(false);
 
 
   useEffect(() => {
@@ -101,9 +103,14 @@ export default function HomePage() {
 
   const canGenerate = niche.trim().length > 0;
 
-  const sortedIdeas = useMemo(() => {
-    return [...ideas].sort((a, b) => b.score - a.score);
-  }, [ideas]);
+  const visibleSortedIdeas = useMemo(() => {
+    const base = showSavedOnly
+      ? ideas.filter((idea) => favorites.has(idea.name))
+      : ideas;
+
+    return [...base].sort((a, b) => b.score - a.score);
+  }, [ideas, favorites, showSavedOnly]);
+
 
 
 async function onGenerate() {
@@ -167,8 +174,6 @@ function onToggleFavorite(name: string) {
 function onSave(name: string) {
   alert(`Favorites coming next (LocalStorage). You clicked: ${name}`);
 }
-
-
 
 
 
@@ -239,23 +244,36 @@ function onSave(name: string) {
             <p className="mt-3 text-sm text-red-600">{error}</p>
           ) : null}
         </section>
-
-        <section className="mt-8">
-          <div className="mb-3 flex items-center justify-between">
+    <section className="mt-8">
+      <div className="mb-3 flex items-center justify-between gap-4"></div>
+        <div className="mb-3 flex items-center justify-between gap-4">
+          <div>
             <h2 className="text-lg font-semibold">Suggestions</h2>
-            <span className="text-xs text-gray-600">
-              {sortedIdeas.length} result{sortedIdeas.length === 1 ? "" : "s"}
-            </span>
+
+            <label className="mt-1 flex items-center gap-2 text-xs text-gray-600">
+              <input
+                type="checkbox"
+                checked={showSavedOnly}
+                onChange={(e) => setShowSavedOnly(e.target.checked)}
+              />
+              Show saved only
+            </label>
           </div>
 
-          {sortedIdeas.length === 0 ? (
+          <span className="text-xs text-gray-600">
+            {visibleSortedIdeas.length} result{visibleSortedIdeas.length === 1 ? "" : "s"}
+          </span>
+        </div>
+
+
+          {visibleSortedIdeas.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-300 p-6 text-sm text-gray-600">
               Enter a niche and click <span className="font-medium">Generate</span>{" "}
               to see ideas here.
             </div>
           ) : (
             <ul className="grid gap-3">
-              {sortedIdeas.map((idea) => (
+              {visibleSortedIdeas.map((idea) => (
                 <SuggestionCard
                   key={idea.name}
                   idea={idea}
