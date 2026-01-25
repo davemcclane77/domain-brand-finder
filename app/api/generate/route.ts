@@ -1,29 +1,6 @@
 import { NextRequest } from "next/server";
-
-type Vibe =
-  | "Fun"
-  | "Premium"
-  | "Athletic"
-  | "Tech"
-  | "Minimal"
-  | "Street"
-  | "Luxury";
-
-type NameIdea = {
-  name: string;
-  score: number;
-  tags: string[];
-};
-
-const VIBES: Vibe[] = [
-  "Fun",
-  "Premium",
-  "Athletic",
-  "Tech",
-  "Minimal",
-  "Street",
-  "Luxury",
-];
+import { jsonError, jsonOk } from "../_lib/http";
+import { VIBES, type NameIdea, type Vibe } from "@/lib/domainBrand/types";
 
 function scoreIdea(name: string, vibe: Vibe): number {
   const base = Math.min(100, 50 + name.length * 2);
@@ -77,30 +54,31 @@ function generateMockIdeas(niche: string, vibe: Vibe): NameIdea[] {
   }));
 }
 
-function isVibe(x: string | null): x is Vibe {
-  return !!x && (VIBES as readonly string[]).includes(x);
+function isVibe(x: unknown): x is Vibe {
+  return typeof x === "string" && (VIBES as readonly string[]).includes(x);
 }
 
-export function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as { niche?: unknown; vibe?: unknown };
 
-  const niche = (searchParams.get("niche") ?? "").trim();
-  const vibeRaw = searchParams.get("vibe");
+    const niche = typeof body.niche === "string" ? body.niche.trim() : "";
+    if (!niche) {
+      return jsonError("BAD_REQUEST", "Missing required field: niche", 400);
+    }
 
-  if (!niche) {
-    return Response.json(
-      { error: "Missing required query param: niche" },
-      { status: 400 }
-    );
+    const vibe: Vibe = isVibe(body.vibe) ? body.vibe : "Fun";
+
+    const mode = process.env.DBF_API_MODE ?? "mock";
+
+    if (mode === "mock") {
+      const ideas = generateMockIdeas(niche, vibe);
+      return jsonOk({ niche, vibe, ideas });
+    }
+
+    // Live mode placeholder (we’ll wire external API later)
+    return jsonError("UPSTREAM_ERROR", "Live mode not configured yet.", 501);
+  } catch {
+    return jsonError("INTERNAL_ERROR", "Invalid JSON body.", 400);
   }
-
-  const vibe: Vibe = isVibe(vibeRaw) ? vibeRaw : "Fun";
-
-  const ideas = generateMockIdeas(niche, vibe);
-
-  return Response.json({
-    niche,
-    vibe,
-    ideas,
-  });
 }

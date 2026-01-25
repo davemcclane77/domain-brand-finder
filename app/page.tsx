@@ -80,6 +80,17 @@ export default function HomePage() {
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
+  type ToastType = "success" | "error" | "info";
+
+  const [toast, setToast] = useState<{ type: ToastType; message: string } | null>(
+    null
+  );
+
+function showToast(type: ToastType, message: string) {
+  setToast({ type, message });
+}
+
+
 
 
 useEffect(() => {
@@ -146,6 +157,21 @@ useEffect(() => {
   }
 }, [favorites]);
 
+useEffect(() => {
+  if (!toast) return;
+
+  const t = window.setTimeout(() => setToast(null), 2500);
+  return () => window.clearTimeout(t);
+}, [toast]);
+
+useEffect(() => {
+  if (favorites.size > 0 && ideas.length === 0) {
+    setShowSavedOnly(true);
+  }
+}, [favorites, ideas.length]);
+
+
+
 
 
 
@@ -198,7 +224,7 @@ async function onCheckDomains() {
     setDomainResults(results);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Domain check failed.";
-    alert(msg);
+    showToast("error", msg);
     setDomainResults({});
   } finally {
     setCheckingDomains(false);
@@ -245,11 +271,11 @@ async function onCopyFavoritesJson() {
 
   try {
     await navigator.clipboard.writeText(json);
-    alert("Copied favorites JSON to clipboard.");
+    showToast("success", "Copied favorites JSON to clipboard.");
   } catch {
     // Fallback if clipboard is blocked
     downloadTextFile("favorites.json", json, "application/json");
-    alert("Clipboard blocked — downloaded favorites.json instead.");
+    showToast("info", "Clipboard blocked — downloaded favorites.json instead.");
   }
 }
 
@@ -319,12 +345,12 @@ async function onImportFavoritesFile(file: File, mode: "merge" | "replace") {
   try {
     parsed = JSON.parse(text);
   } catch {
-    alert("Import failed: file is not valid JSON.");
+    showToast("error", "Import failed: file is not valid JSON.");
     return;
   }
 
   if (!Array.isArray(parsed)) {
-    alert("Import failed: expected a JSON array of favorites.");
+    showToast("error", "Import failed: Expected a JSON aray of Favorites.");
     return;
   }
 
@@ -334,7 +360,7 @@ async function onImportFavoritesFile(file: File, mode: "merge" | "replace") {
 
 
   if (limited.length === 0) {
-    alert("Import failed: no valid favorites found in the file.");
+    showToast("error", "Import failed: No valid Favories found in file.");
     return;
   }
 
@@ -348,9 +374,10 @@ async function onImportFavoritesFile(file: File, mode: "merge" | "replace") {
     return next;
   });
 
-  alert(
-    `Imported ${limited.length} favorite${limited.length === 1 ? "" : "s"} (${mode}).`
-  );
+    showToast(
+      "success",
+      `Imported ${limited.length} favorite${limited.length === 1 ? "" : "s"} (${mode}).`
+    );
 }
 
 function onPickImportFile() {
@@ -367,10 +394,10 @@ async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
   try {
     await onImportFavoritesFile(file, importMode);
   } catch {
-    alert("Import failed: unable to read file.");
+    showToast("error", "Import failed: unable to read file.");
   }
     if (file.size > 1_000_000) {
-    alert("Import failed: file too large (max 1MB).");
+    showToast("error", "Import failed: Import failed: file too large (max 1MB).");
     return;
   }
 
@@ -379,6 +406,27 @@ async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
 
   return (
     <main className="min-h-screen bg-white text-black">
+
+        {toast ? (
+          <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
+            <div
+              className={
+                "rounded-xl border px-4 py-2 text-sm shadow-sm " +
+                (toast.type === "success"
+                  ? "border-green-200 bg-green-50 text-green-900"
+                  : toast.type === "error"
+                    ? "border-red-200 bg-red-50 text-red-900"
+                    : "border-gray-200 bg-white text-gray-900")
+              }
+              role="status"
+              aria-live="polite"
+            >
+              {toast.message}
+            </div>
+          </div>
+        ) : null}
+
+
       <div className="mx-auto max-w-3xl px-4 py-10">
         <header className="mb-8">
           <h1 className="text-3xl font-semibold tracking-tight">
@@ -449,6 +497,7 @@ async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
         <div className="mb-3 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold">Suggestions</h2>
+            
 
           <div className="mt-2 inline-flex rounded-xl border border-gray-200 p-1 text-xs">
             <button
@@ -537,6 +586,12 @@ async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
             {visibleSortedIdeas.length} result{visibleSortedIdeas.length === 1 ? "" : "s"}
           </span>
         </div>
+
+          {showSavedOnly && ideas.length === 0 && favorites.size > 0 ? (
+            <p className="mb-3 text-sm text-gray-600">
+              Welcome back — here are your saved ideas.
+            </p>
+          ) : null}
 
 
           {visibleSortedIdeas.length === 0 ? (

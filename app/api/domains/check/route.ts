@@ -1,61 +1,51 @@
 import { NextRequest } from "next/server";
-
-type CheckRequest = {
-  names: string[];
-  tlds: string[];
-};
-
-type DomainStatus = {
-  domain: string;
-  tld: string;
-  available: boolean;
-};
-
-function toSlug(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function mockAvailability(domain: string): boolean {
-  let hash = 0;
-  for (let i = 0; i < domain.length; i++) {
-    hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
-  }
-  return hash % 100 < 35;
-}
+import { jsonError, jsonOk } from "../../_lib/http";
+import type { DomainResults } from "@/lib/domainBrand/types";
 
 export async function POST(req: NextRequest) {
-  let body: CheckRequest | null = null;
-
   try {
-    body = (await req.json()) as CheckRequest;
-  } catch {
-    return Response.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
+    const body = (await req.json()) as {
+      names?: unknown;
+      tlds?: unknown;
+    };
 
-  const names = Array.isArray(body?.names) ? body!.names : [];
-  const tlds = Array.isArray(body?.tlds) ? body!.tlds : [];
+    const names = Array.isArray(body.names)
+      ? body.names.filter((n): n is string => typeof n === "string")
+      : [];
 
-  if (names.length === 0) {
-    return Response.json(
-      { error: "Missing required field: names (array)" },
-      { status: 400 }
+    const tlds = Array.isArray(body.tlds)
+      ? body.tlds.filter((t): t is string => typeof t === "string")
+      : ["com", "co", "shop"];
+
+    if (names.length === 0) {
+      return jsonError("BAD_REQUEST", "No domain names provided.", 400);
+    }
+
+    const mode = process.env.DBF_API_MODE ?? "mock";
+
+    if (mode === "mock") {
+      // 🔧 KEEP YOUR EXISTING MOCK LOGIC HERE
+      const results: DomainResults = {};
+
+      for (const name of names) {
+        results[name] = tlds.map((tld) => ({
+          domain: `${name}.${tld}`,       // ✅ required
+          tld,                            // ✅ required
+          available: Math.random() > 0.5, // ✅ required
+        }));
+      }
+
+      return jsonOk({ results });
+
+    }
+
+    // 🚧 Live mode placeholder
+    return jsonError(
+      "UPSTREAM_ERROR",
+      "Live domain check not configured yet.",
+      501
     );
+  } catch {
+    return jsonError("INTERNAL_ERROR", "Invalid JSON body.", 400);
   }
-
-  const cleanedTlds = (tlds.length ? tlds : ["com", "co", "shop"])
-    .map((t) => t.trim().replace(/^\./, "").toLowerCase())
-    .filter(Boolean);
-
-  const results: Record<string, DomainStatus[]> = {};
-
-  for (const rawName of names) {
-    const base = toSlug(rawName);
-
-    results[rawName] = cleanedTlds.map((tld) => {
-      const domain = `${base}.${tld}`;
-      return { domain, tld, available: mockAvailability(domain) };
-    });
-  }
-
-  return Response.json({ tlds: cleanedTlds, results });
 }
