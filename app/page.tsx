@@ -1,9 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SuggestionCard } from "../components/SuggestionCard";
 import { VIBES, type DomainResults, type NameIdea, type Vibe } from "../lib/domainBrand/types";
 import { checkDomains, generateIdeas } from "../lib/domainBrand/client";
+
+
+const FAVORITES_KEY = "dbf:favorites:v1";
 
 
 
@@ -69,6 +72,30 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [domainResults, setDomainResults] = useState<DomainResults>({});
   const [checkingDomains, setCheckingDomains] = useState(false);
+  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(FAVORITES_KEY);
+      if (!raw) return;
+
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        setFavorites(new Set(parsed.filter((x) => typeof x === "string")));
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }, []);
+
+  useEffect(() => {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(favorites)));
+  } catch {
+    // Ignore write errors (private mode/quota/etc.)
+  }
+}, [favorites]);
 
 
 
@@ -121,6 +148,21 @@ async function onCheckDomains() {
     setCheckingDomains(false);
   }
 }
+
+function onToggleFavorite(name: string) {
+  setFavorites((prev) => {
+    const next = new Set(prev);
+
+    if (next.has(name)) {
+      next.delete(name);
+    } else {
+      next.add(name);
+    }
+
+    return next;
+  });
+}
+
 
 function onSave(name: string) {
   alert(`Favorites coming next (LocalStorage). You clicked: ${name}`);
@@ -221,7 +263,8 @@ function onSave(name: string) {
                   checkingDomains={checkingDomains}
                   hasIdeas={ideas.length > 0}
                   onCheckDomains={onCheckDomains}
-                  onSave={onSave}
+                  isFavorite={favorites.has(idea.name)}
+                  onToggleFavorite={onToggleFavorite}
                 />
               ))}
             </ul>

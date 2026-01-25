@@ -6,8 +6,11 @@ type Props = {
   checkingDomains: boolean;
   hasIdeas: boolean;
   onCheckDomains: () => void;
-  onSave: (name: string) => void;
+
+  isFavorite: boolean;
+  onToggleFavorite: (name: string) => void;
 };
+
 
 export function SuggestionCard({
   idea,
@@ -15,7 +18,8 @@ export function SuggestionCard({
   checkingDomains,
   hasIdeas,
   onCheckDomains,
-  onSave,
+  isFavorite,
+  onToggleFavorite,
 }: Props) {
   const results = domainResults[idea.name];
 
@@ -44,12 +48,13 @@ export function SuggestionCard({
 
       <div className="mt-3 flex flex-wrap gap-2">
         <button
-          type="button"
-          className="rounded-xl border border-gray-300 px-3 py-1.5 text-xs font-medium hover:border-black"
-          onClick={() => onSave(idea.name)}
+        type="button"
+        className="rounded-xl border border-gray-300 px-3 py-1.5 text-xs font-medium hover:border-black"
+        onClick={() => onToggleFavorite(idea.name)}
         >
-          Save
+        {isFavorite ? "Saved ✅" : "Save"}
         </button>
+
 
         <button
           type="button"
