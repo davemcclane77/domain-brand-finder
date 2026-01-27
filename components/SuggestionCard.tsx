@@ -6,9 +6,10 @@ type Props = {
   checkingDomains: boolean;
   hasIdeas: boolean;
   onCheckDomains: () => void;
-
   isFavorite: boolean;
   onToggleFavorite: () => void;
+  checkedAt?: number;
+  cacheTtlMs?: number;
 };
 
 
@@ -20,8 +21,25 @@ export function SuggestionCard({
   onCheckDomains,
   isFavorite,
   onToggleFavorite,
+  checkedAt,
+  cacheTtlMs,
 }: Props) {
   const results = domainResults[idea.name];
+
+  const now = Date.now();
+const ageMs = checkedAt ? now - checkedAt : null;
+const isStale = typeof ageMs === "number" && cacheTtlMs ? ageMs > cacheTtlMs : false;
+
+function formatAge(ms: number) {
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "just now";
+  if (mins === 1) return "1 min ago";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  return hrs === 1 ? "1 hr ago" : `${hrs} hrs ago`;
+}
+
+  
 
   return (
     <li className="rounded-2xl border border-gray-200 p-4 shadow-sm">
@@ -66,19 +84,31 @@ export function SuggestionCard({
         </button>
       </div>
 
-      {results?.length ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {results.map((d) => (
-            <span
-              key={d.domain}
-              className="rounded-full border border-gray-200 px-2 py-0.5 text-xs"
-              title={d.domain}
-            >
-              .{d.tld}: {d.available ? "✅ available" : "❌ taken"}
-            </span>
-          ))}
-        </div>
-      ) : null}
+{results?.length ? (
+  <div className="mt-3 flex flex-wrap gap-2">
+    {results.map((d) => (
+      <span
+        key={d.domain}
+        className="rounded-full border border-gray-200 px-2 py-0.5 text-xs"
+        title={d.domain}
+      >
+        .{d.tld}: {d.available ? "✅ available" : "❌ taken"}
+      </span>
+    ))}
+  </div>
+) : null}
+
+{results?.length && checkedAt ? (
+  <p
+    className={
+      "mt-1 text-xs " + (isStale ? "text-amber-700" : "text-gray-500")
+    }
+  >
+    {isStale ? "Stale • " : ""}
+    Checked {formatAge(Date.now() - checkedAt)}
+  </p>
+) : null}
+
     </li>
   );
 }

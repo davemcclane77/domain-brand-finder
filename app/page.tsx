@@ -2,13 +2,55 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SuggestionCard } from "../components/SuggestionCard";
-import { VIBES, type DomainResults, type NameIdea, type Vibe } from "../lib/domainBrand/types";
+import { VIBES, type DomainResults, type DomainStatus, type NameIdea, type Vibe } from "../lib/domainBrand/types";
 import { checkDomains, generateIdeas } from "../lib/domainBrand/client";
 
 
 
 const FAVORITES_KEY_V2 = "dbf:favorites:v2"; // NameIdea[]
 const FAVORITES_KEY_V1 = "dbf:favorites:v1"; // string[]
+
+const DOMAIN_CACHE_PREFIX = "dbf:domains:v1:";
+const DOMAIN_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+type DomainCacheEntry = {
+  ts: number;
+  statuses: DomainStatus[];
+};
+
+function domainCacheKey(name: string) {
+  return `${DOMAIN_CACHE_PREFIX}${name.trim().toLowerCase()}`;
+}
+
+function loadDomainCache(name: string): DomainCacheEntry | null {
+  try {
+    const raw = localStorage.getItem(domainCacheKey(name));
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+
+    const obj = parsed as Record<string, unknown>;
+    const ts = typeof obj.ts === "number" ? obj.ts : 0;
+    const statusesRaw = Array.isArray(obj.statuses) ? obj.statuses : null;
+    if (!ts || !statusesRaw) return null;
+
+    const statuses = statusesRaw.filter((s): s is DomainStatus => {
+      if (!s || typeof s !== "object") return false;
+      const o = s as Record<string, unknown>;
+      return (
+        typeof o.domain === "string" &&
+        typeof o.tld === "string" &&
+        typeof o.available === "boolean"
+      );
+    });
+
+    return { ts, statuses };
+  } catch {
+    return null;
+  }
+}
+
 
 
 
@@ -77,6 +119,8 @@ export default function HomePage() {
   const [favorites, setFavorites] = useState<Map<string, NameIdea>>(new Map());
   const [showSavedOnly, setShowSavedOnly] = useState(false);
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+  const [domainCheckedAt, setDomainCheckedAt] = useState<Record<string, number>>({});
+
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -177,13 +221,52 @@ useEffect(() => {
 
   const canGenerate = niche.trim().length > 0;
 
-const visibleSortedIdeas = useMemo(() => {
-  const base: NameIdea[] = showSavedOnly
-    ? Array.from(favorites.values())   // ✅ saved items persist across refresh
-    : ideas;
+const baseIdeas = useMemo<NameIdea[]>(() => {
+  // If the user has generated ideas this session, show those.
+  // Otherwise (fresh refresh), show saved favorites as the list source.
+  if (ideas.length > 0) return ideas;
+  return Array.from(favorites.values());
+}, [ideas, favorites]);
 
-  return [...base].sort((a, b) => b.score - a.score);
-}, [ideas, favorites, showSavedOnly]);
+const visibleSortedIdeas = useMemo(() => {
+  const filtered = showSavedOnly
+    ? baseIdeas.filter((idea) => favorites.has(idea.name))
+    : baseIdeas;
+
+  return [...filtered].sort((a, b) => b.score - a.score);
+}, [baseIdeas, favorites, showSavedOnly]);
+
+
+
+useEffect(() => {
+  //Hydrate domainResults from localStorage cache for visible ideas
+  if (visibleSortedIdeas.length === 0) return;
+
+  const toAdd: DomainResults = {};
+  const toTs: Record<string, number> = {};
+
+  for (const idea of visibleSortedIdeas) {
+    const name = idea.name;
+
+    // Don’t overwrite results already in state
+    if (domainResults[name]?.length) continue;
+
+    const cached = loadDomainCache(name);
+    const isFresh = cached && Date.now() - cached.ts <= DOMAIN_CACHE_TTL_MS;
+
+    if (cached && isFresh && cached.statuses.length > 0) {
+      toAdd[name] = cached.statuses;
+      toTs[name] = cached.ts;
+    }
+  }
+
+  if (Object.keys(toAdd).length === 0) return;
+
+  setDomainResults((prev) => ({ ...prev, ...toAdd }));
+  setDomainCheckedAt((prev) => ({ ...prev, ...toTs }));
+}, [visibleSortedIdeas, domainResults]);
+
+
 
 
 
@@ -222,6 +305,13 @@ async function onCheckDomains() {
       ["com", "co", "shop"]
     );
     setDomainResults(results);
+    // After updating domainResults, pull the cache timestamps for accuracy
+    const nextTs: Record<string, number> = {};
+    for (const idea of ideas) {
+      const cached = loadDomainCache(idea.name);
+      if (cached) nextTs[idea.name] = cached.ts;
+    }
+    setDomainCheckedAt((prev) => ({ ...prev, ...nextTs }));
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Domain check failed.";
     showToast("error", msg);
@@ -611,6 +701,8 @@ async function onImportInputChange(e: React.ChangeEvent<HTMLInputElement>) {
                   onCheckDomains={onCheckDomains}
                   isFavorite={favorites.has(idea.name)}
                   onToggleFavorite={() => onToggleFavorite(idea)}
+                  checkedAt={domainCheckedAt[idea.name]}
+                  cacheTtlMs={DOMAIN_CACHE_TTL_MS}
                 />
               ))}
             </ul>
